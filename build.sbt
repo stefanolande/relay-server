@@ -1,6 +1,6 @@
-ThisBuild / version := "0.7.0"
+ThisBuild / version := "0.9.0"
 
-ThisBuild / scalaVersion := "3.2.0"
+ThisBuild / scalaVersion := "3.3.4"
 
 lazy val root = (project in file("."))
   .settings(
@@ -47,6 +47,8 @@ scalacOptions ++= Seq(
 )
 
 assembly / assemblyMergeStrategy := {
-  case PathList("META-INF", _ @_*) => MergeStrategy.discard
+  // Keep the ServiceLoader registrations: logback 1.4 / slf4j 2 is found through them, and without them nothing is logged.
+  case PathList("META-INF", "services", _ @_*) => MergeStrategy.filterDistinctLines
+  case PathList("META-INF", _ @_*)             => MergeStrategy.discard
   case _                           => MergeStrategy.first
 }

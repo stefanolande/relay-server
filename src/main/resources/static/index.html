@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Active radio clients</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 2rem; }
+        table { border-collapse: collapse; }
+        th, td { padding: .3rem .8rem; border-bottom: 1px solid #ccc; text-align: left; }
+        #status { color: #888; font-size: .9rem; }
+    </style>
+</head>
+<body>
+<h1>Active radio clients</h1>
+<p id="status">connecting…</p>
+<table>
+    <thead><tr><th>IP</th><th>Port</th><th>Last seen</th></tr></thead>
+    <tbody id="clients"></tbody>
+</table>
+<script>
+    const tbody = document.getElementById("clients");
+    const status = document.getElementById("status");
+    const evtSource = new EventSource("/api/clients");
+    evtSource.onopen = () => { status.textContent = "live"; };
+    evtSource.onerror = () => { status.textContent = "disconnected, retrying…"; };
+    evtSource.onmessage = (event) => {
+        const { clients } = JSON.parse(event.data);
+        tbody.replaceChildren(...clients.map((c) => {
+            const tr = document.createElement("tr");
+            for (const v of [c.ip, c.port, new Date(c.lastSeen).toLocaleTimeString()]) {
+                const td = document.createElement("td");
+                td.textContent = v;
+                tr.appendChild(td);
+            }
+            return tr;
+        }));
+        status.textContent = `live, ${clients.length} client(s)`;
+    };
+</script>
+</body>
+</html>
