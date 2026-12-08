@@ -12,7 +12,7 @@ build_test:
   artifacts:
     name: "radioware-relay-server-$CI_COMMIT_SHORT_SHA.jar"
     paths:
-      - target/scala-3.2.0/radioware-relay-server.jar
+      - target/scala-3.3.4/radioware-relay-server.jar
 
 dockerize:
   stage: dockerize

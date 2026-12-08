@@ -1,90 +1,64 @@
 package org.thehellnet.service
 
 import cats.effect.{Clock, IO, Ref}
-import cats.implicits._
-import org.thehellnet.model.RadioClient
-import org.thehellnet.model.valueclass.ClientUpdateTime
-import org.thehellnet.network.RadioClientChannel
+import cats.implicits.*
+import org.thehellnet.model.{ClientKey, ClientRegistry, Registration, ReplayCache}
+import org.thehellnet.network.{RadioClientChannel, ReceivedPing}
 import org.typelevel.log4cats.StructuredLogger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
 
-import java.time.temporal.ChronoUnit
-import java.time.{Instant, LocalDateTime, ZoneOffset}
-import java.util.concurrent.TimeUnit
-import scala.concurrent.duration.FiniteDuration
+import java.time.Instant
+import scala.concurrent.duration.*
 
 class ClientRegistrationService(radioClientChannel: RadioClientChannel,
-                                clientsR: Ref[IO, Map[RadioClient, ClientUpdateTime]],
-                                clientTTL: Int,
+                                registryR: Ref[IO, ClientRegistry],
                                 clientExpirationCheck: Int,
-                                pingSecret: String) {
+                                pingSecret: String,
+                                pingMaxSkew: Int) {
 
   private val logger: StructuredLogger[IO] = Slf4jLogger.getLogger
 
-  private val PingExpirationSeconds = 15
+  private val replaysR: Ref[IO, ReplayCache] = Ref.unsafe(ReplayCache(pingMaxSkew.toLong))
 
-  def getActiveClients: IO[Map[RadioClient, ClientUpdateTime]] = clientsR.get
+  def getActiveClients: IO[ClientRegistry] = registryR.get
 
   def clientsRegistrationLogic: IO[Nothing] =
-    (
-      this.expireClients,
-      this.receiveClient
-    ).parTupled.background.useForever
+    (expireClients.foreverM, receiveClient.foreverM).parTupled >> IO.never
 
   private def receiveClient: IO[Unit] =
-    IO.defer {
-      for {
-        maybeClient <- radioClientChannel.receive()
-        _ <- if (maybeClient.isDefined) {
-          for {
-            _          <- logger.debug(s"received client ${maybeClient.get}")
-            nowInstant <- Clock[IO].realTimeInstant
-            _          <- clientsR.getAndUpdate(handleNewClient(maybeClient.get, _, nowInstant))
+    radioClientChannel
+      .receive()
+      .flatMap {
+        case None       => IO.unit
+        case Some(ping) => Clock[IO].realTimeInstant.flatMap(handlePing(ping, _))
+      }
+      .handleErrorWith(ReceiveErrors.handle("clients", logger))
 
-          } yield ()
-        } else IO.unit
-        _ <- receiveClient
-      } yield ()
-    }
+  private def handlePing(received: ReceivedPing, now: Instant): IO[Unit] = {
+    val from = received.from
+    if (!received.ping.isValid(pingSecret, now.getEpochSecond, pingMaxSkew.toLong))
+      logger.debug(s"ping from $from: wrong secret or timestamp out of window, ignored")
+    else
+      replaysR.modify(_.checkAndInsert(received.nonce, now.getEpochSecond)).flatMap {
+        case false => logger.debug(s"ping from $from: replayed nonce, ignored")
+        case true =>
+          registryR.modify(_.register(ClientKey(from, received.ping.identifier), now)).flatMap {
+            case Registration.New       => logger.info(s"client $from registered")
+            case Registration.Refreshed => logger.debug(s"client $from refreshed")
+            case Registration.Full =>
+              registryR.get.flatMap(r => logger.warn(s"client $from refused: MAX_CLIENTS (${r.maxClients}) listeners already registered"))
+          }
+      }
+  }
 
   private def expireClients: IO[Unit] =
-    IO.defer {
-      for {
-        nowInstant <- Clock[IO].realTimeInstant
-        activeClients <- clientsR.modify { clientsMap =>
-          val notExpiredClients = clientsMap.filter(isAlive(_, nowInstant))
-          (notExpiredClients, clientsMap)
-        }
-        _ <- logger.debug(s"active clients ${activeClients.keySet.mkString("[", ",", "]")}")
-        _ <- IO.sleep(FiniteDuration(clientExpirationCheck.toLong, TimeUnit.SECONDS))
-        _ <- expireClients
-      } yield ()
-    }
-
-  private def isAlive(client: (RadioClient, ClientUpdateTime), nowInstant: Instant): Boolean =
-    client match {
-      case (_, receivedAt) =>
-        val now = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC)
-        receivedAt.value.plus(clientTTL.toLong, ChronoUnit.SECONDS).isAfter(now)
-    }
-
-  private def validatePing(newClient: RadioClient, nowInstant: Instant): Boolean = {
-    val timeDifference = ChronoUnit.SECONDS.between(nowInstant, newClient.timestamp)
-
-    newClient.secret == pingSecret && timeDifference < PingExpirationSeconds
-  }
-
-  private def handleNewClient(newClient: RadioClient,
-                              clientsMap: Map[RadioClient, ClientUpdateTime],
-                              nowInstant: Instant): Map[RadioClient, ClientUpdateTime] = {
-    val now = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC)
-
-    val clientUpdateTime = ClientUpdateTime(now)
-
-    if (validatePing(newClient, nowInstant))
-      clientsMap.filterNot { case (client, _) => client.isTheSameAs(newClient) } + (newClient -> clientUpdateTime)
-    else
-      clientsMap
-  }
-
+    for {
+      _       <- IO.sleep(clientExpirationCheck.seconds)
+      now     <- Clock[IO].realTimeInstant
+      expired <- registryR.modify(_.expire(now))
+      _       <- expired.traverse_(c => logger.info(s"client ${c.address} expired"))
+      _       <- replaysR.update(_.prune(now.getEpochSecond))
+      active  <- registryR.get
+      _       <- logger.debug(s"active clients: ${active.size}")
+    } yield ()
 }
