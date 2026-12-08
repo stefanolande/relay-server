@@ -44,6 +44,9 @@ case class ServiceConf(
       Option.when(s.encryptionKey.isEmpty)("ENCRYPTION_KEY is required"),
       Option.when(s.encryptionSalt.isEmpty)("ENCRYPTION_SALT is required"),
       Option.when(s.pingSecret.isEmpty)("PING_SECRET is required"),
+      Option.when(!validPort(web.port))("WEB_PORT must be between 1 and 65535"),
+      Option.when(!validPort(r.clientsPort))("CLIENTS_PORT must be between 1 and 65535"),
+      Option.when(!validPort(r.audioPort))("AUDIO_PORT must be between 1 and 65535"),
       Option.when(r.udpPacketSize <= 0 || r.udpPacketSize > 65535)("UDP_PACKET_SIZE must be between 1 and 65535"),
       Option.when(r.maxClients <= 0)("MAX_CLIENTS must be > 0"),
       Option.when(r.clientTTL <= 0)("CLIENT_TTL must be > 0"),
@@ -53,6 +56,8 @@ case class ServiceConf(
     ).flatten
     if (errors.isEmpty) allowlist else Left(errors.mkString("; "))
   }
+
+  private def validPort(p: Int): Boolean = p >= 1 && p <= 65535
 
   /** Loggable summary. Secrets are intentionally left out. */
   def summary(allowlist: Allowlist): String = {
