@@ -46,3 +46,9 @@ docker build -t radioware/relay .
 ```
 
 A configuration error exits with code 2, any other fatal error with code 1.
+
+
+## Operations
+
+How this is deployed and run (hosts, ports, runbooks, sanitized configs) is documented in the private
+[stefanolande/radioware-infra](https://github.com/stefanolande/radioware-infra) repo.
