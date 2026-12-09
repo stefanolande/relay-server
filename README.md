@@ -35,7 +35,6 @@ PBKDF2-HMAC-SHA256(`ENCRYPTION_KEY`, `ENCRYPTION_SALT`, 65 536 rounds, 256 bit).
 `0x02 | 12-byte random nonce | AES-256-GCM ciphertext | 16-byte tag`, AAD `radioware-ping-v2`,
 GCM key = HMAC-SHA256(master, `radioware-ping-v2 aes-gcm key`). Tampered pings fail the tag, and a nonce seen
 in the last 2 × `PING_MAX_SKEW` seconds is rejected, so a captured ping can't be replayed from another address.
-The original zero-IV AES-256-CBC ping is no longer accepted: use a Radioware iOS build with v2 pings.
 
 ## Build / run
 
